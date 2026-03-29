@@ -22,10 +22,11 @@ interface SpeechRecognitionEvent extends Event {
   readonly resultIndex: number;
   readonly results: SpeechRecognitionResultList;
 }
-interface SpeechRecognitionErrorEvent extends Event {
-  readonly error: SpeechRecognitionErrorCode;
+// Use a distinct name to avoid conflicts with built-in DOM types when available
+type SpeechRecognitionErrorEv = Event & {
+  readonly error: string;
   readonly message: string;
-}
+};
 interface SpeechRecognition extends EventTarget {
   continuous: boolean;
   interimResults: boolean;
@@ -36,7 +37,7 @@ interface SpeechRecognition extends EventTarget {
   onstart: ((this: SpeechRecognition, ev: Event) => void) | null;
   onresult: ((this: SpeechRecognition, ev: SpeechRecognitionEvent) => void) | null;
   onend: ((this: SpeechRecognition, ev: Event) => void) | null;
-  onerror: ((this: SpeechRecognition, ev: SpeechRecognitionErrorEvent) => void) | null;
+  onerror: ((this: SpeechRecognition, ev: SpeechRecognitionErrorEv) => void) | null;
 }
 
 declare let webkitSpeechRecognition: { new(): SpeechRecognition } | undefined;
@@ -373,7 +374,7 @@ function startSpeechRecognition(): void {
     }
   };
 
-  recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
+  recognition.onerror = (event: SpeechRecognitionErrorEv) => {
     if (event.error !== "aborted" && event.error !== "no-speech") {
       console.warn("Speech recognition error:", event.error);
     }

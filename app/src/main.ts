@@ -13,10 +13,10 @@ import { readFileSync } from "fs";
 // ─── Constants ──────────────────────────────────────────────────────
 
 /** Latest Gemini Live model — 3.1 Flash */
-const DEFAULT_LIVE_MODEL = "gemini-live-3.1-flash-preview";
+const DEFAULT_LIVE_MODEL = "gemini-3.1-flash-live-preview";
 
 /** LLM classifier model (non-live, for ambiguous intent) */
-const LLM_CLASSIFIER_MODEL = "gemini-2.5-flash-lite";
+const LLM_CLASSIFIER_MODEL = "gemini-3.1-flash-lite-preview";
 
 // ─── Types ──────────────────────────────────────────────────────────
 
