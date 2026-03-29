@@ -1,0 +1,43 @@
+{
+  "name": "voxguard-core",
+  "version": "1.0.0",
+  "description": "VoxGuard — real-time voice intent classification engine for live AI systems",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "example:gemini": "tsx examples/gemini-live-example.ts",
+    "example:openai": "tsx examples/openai-realtime-example.ts",
+    "example:generic": "tsx examples/generic-example.ts"
+  },
+  "keywords": [
+    "voice",
+    "ai",
+    "realtime",
+    "live",
+    "gemini",
+    "openai",
+    "backchannel",
+    "interruption",
+    "turn-taking",
+    "vad",
+    "speech"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

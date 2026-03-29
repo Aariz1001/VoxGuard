@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self';" />
+  <title>VoxGuard — AI Voice Intent Shield</title>
+  <link rel="icon" href="../assets/logo.png" type="image/png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Drag region for frameless window -->
+  <div class="titlebar">
+    <img src="../assets/logo.png" alt="" class="titlebar-logo" />
+    <span class="titlebar-text">VoxGuard</span>
+  </div>
+
+  <main class="app">
+    <!-- ─── Status Bar ──────────────────────────────────── -->
+    <section class="status-bar">
+      <div class="status-item" id="apiStatus">
+        <span class="dot dot-idle"></span>
+        <span class="label">API Key</span>
+      </div>
+      <div class="status-item" id="sessionStatus">
+        <span class="dot dot-idle"></span>
+        <span class="label">Session</span>
+      </div>
+      <div class="status-item" id="micStatus">
+        <span class="dot dot-idle"></span>
+        <span class="label">Microphone</span>
+      </div>
+    </section>
+
+    <!-- ─── Center: Visualizer + Intent ─────────────────── -->
+    <section class="center">
+      <div class="visualizer-wrapper">
+        <canvas id="visualizer" width="400" height="400"></canvas>
+        <div class="intent-badge" id="intentBadge">
+          <span class="intent-icon">●</span>
+          <span class="intent-label">Idle</span>
+        </div>
+      </div>
+
+      <div class="classification-info" id="classificationInfo">
+        <div class="info-row">
+          <span class="info-key">Intent</span>
+          <span class="info-value" id="infoIntent">—</span>
+        </div>
+        <div class="info-row">
+          <span class="info-key">Confidence</span>
+          <span class="info-value" id="infoConfidence">—</span>
+        </div>
+        <div class="info-row">
+          <span class="info-key">Tier</span>
+          <span class="info-value" id="infoTier">—</span>
+        </div>
+        <div class="info-row">
+          <span class="info-key">Latency</span>
+          <span class="info-value" id="infoLatency">—</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ─── Transcript Panel ────────────────────────────── -->
+    <section class="transcript-panel">
+      <h3 class="panel-title">Conversation</h3>
+      <div class="transcript-log" id="transcriptLog">
+        <div class="transcript-empty">Start a session to begin talking...</div>
+      </div>
+    </section>
+
+    <!-- ─── Controls ────────────────────────────────────── -->
+    <section class="controls">
+      <div class="controls-row">
+        <button class="btn btn-primary" id="btnConnect" disabled>
+          <span class="btn-icon">⚡</span>
+          Connect
+        </button>
+        <button class="btn btn-danger" id="btnDisconnect" disabled>
+          <span class="btn-icon">✕</span>
+          Disconnect
+        </button>
+        <button class="btn btn-secondary" id="btnMic" disabled>
+          <span class="btn-icon">🎤</span>
+          Start Mic
+        </button>
+      </div>
+
+      <!-- ─── Settings (collapsible) ──────────────────── -->
+      <details class="settings-panel">
+        <summary class="settings-toggle">Settings</summary>
+        <div class="settings-grid">
+          <div class="setting">
+            <label for="settingVoice">Voice</label>
+            <select id="settingVoice">
+              <option value="Aoede" selected>Aoede</option>
+              <option value="Charon">Charon</option>
+              <option value="Fenrir">Fenrir</option>
+              <option value="Kore">Kore</option>
+              <option value="Puck">Puck</option>
+            </select>
+          </div>
+          <div class="setting">
+            <label for="settingMaxWindow">Max Window (ms)</label>
+            <input type="number" id="settingMaxWindow" value="3000" min="1000" max="10000" step="100" />
+          </div>
+          <div class="setting">
+            <label for="settingContinuation">Continuation (ms)</label>
+            <input type="number" id="settingContinuation" value="1500" min="500" max="5000" step="100" />
+          </div>
+          <div class="setting">
+            <label for="settingSilence">Silence Threshold (ms)</label>
+            <input type="number" id="settingSilence" value="700" min="200" max="3000" step="100" />
+          </div>
+          <div class="setting">
+            <label for="settingConfidence">Confidence Threshold</label>
+            <input type="number" id="settingConfidence" value="0.7" min="0.1" max="1.0" step="0.05" />
+          </div>
+          <div class="setting">
+            <label for="settingLLM">
+              <input type="checkbox" id="settingLLM" checked />
+              Use LLM Classifier
+            </label>
+          </div>
+          <div class="setting setting-full">
+            <label for="settingInstruction">System Instruction</label>
+            <textarea id="settingInstruction" rows="2" placeholder="Custom system instruction for the AI..."
+            >You are a helpful voice assistant. Keep your responses conversational and concise.</textarea>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- ─── Error Toast ─────────────────────────────────── -->
+    <div class="toast" id="toast" hidden>
+      <span class="toast-msg" id="toastMsg"></span>
+      <button class="toast-close" id="toastClose">✕</button>
+    </div>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
