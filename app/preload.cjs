@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld("api", {
   // Send speech recognition events
   sendSpeechEvent: (data) => ipcRenderer.send("speech-event", data),
 
+  // Notify main process when AI audio starts/stops playing locally
+  sendAiPlaybackState: (data) => ipcRenderer.send("ai-playback-state", data),
+
   // Receive events from main process
   onAiAudio: (cb) => {
     const handler = (_e, data) => cb(data);

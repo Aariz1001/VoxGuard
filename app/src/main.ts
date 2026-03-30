@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, nativeImage } from "electron";
 import {
   GoogleGenAI,
   Modality,
+  ActivityHandling,
   type LiveServerMessage,
   type LiveSendRealtimeInputParameters,
   type LiveSendClientContentParameters,
@@ -9,6 +10,7 @@ import {
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import { readFileSync } from "fs";
+
 
 // ─── Constants ──────────────────────────────────────────────────────
 
@@ -118,6 +120,12 @@ let liveSession: LiveSession | null = null;
 let gate: IntentGateInstance | null = null;
 let aiIsSpeaking = false;
 let sessionActive = false;
+/** True once Gemini sends setupComplete — safe to send audio */
+let sessionReady = false;
+/** Keepalive interval to prevent idle disconnect */
+let keepaliveInterval: ReturnType<typeof setInterval> | null = null;
+/** Debounce speech end when input transcription stops updating */
+let inputSpeechEndTimer: ReturnType<typeof setTimeout> | null = null;
 /** Whether Gemini's built-in transcription is active (bypasses Web Speech API) */
 let geminiTranscriptionEnabled = false;
 /** Accumulated input transcript from Gemini's server-side ASR */
@@ -146,6 +154,7 @@ function createWindow(): void {
   });
 
   win.loadFile(join(__dirname, "..", "renderer", "index.html"));
+  win.webContents.openDevTools({ mode: "detach" });
 }
 
 app.whenReady().then(createWindow);
@@ -203,6 +212,7 @@ ipcMain.handle("start-session", async (_event, config?: SessionConfig): Promise<
   // ── Forward gate events to renderer ──
   gate.on((event) => {
     if (!win || win.isDestroyed()) return;
+    console.log("[GATE]", event.type, event.type === "classification" ? event.result : "");
 
     if (event.type === "classification" && event.result) {
       const { result } = event;
@@ -219,7 +229,6 @@ ipcMain.handle("start-session", async (_event, config?: SessionConfig): Promise<
       if (result.intent === "backchannel") {
         win.webContents.send("ai-control", { action: "resume" });
       } else if (result.intent === "interrupt") {
-        aiIsSpeaking = false;
         win.webContents.send("ai-control", { action: "stop" });
         // Signal to Gemini that the user is taking the floor
         if (liveSession) {
@@ -264,19 +273,24 @@ ipcMain.handle("start-session", async (_event, config?: SessionConfig): Promise<
             enableAffectiveDialog: true,
           }),
 
+          // ── VoxGuard: disable auto-interruption so the gate decides ──
+          // With NO_INTERRUPTION, Gemini won't cut off its own response
+          // when the user speaks. We send activityStart manually only
+          // when the gate classifies the speech as a real interrupt.
+          realtimeInputConfig: {
+            activityHandling: ActivityHandling.NO_INTERRUPTION,
+            automaticActivityDetection: {
+              disabled: false,  // keep server VAD for voiceActivity events
+            },
+          },
+
           systemInstruction:
             config?.systemInstruction ||
             "You are a helpful voice assistant. Keep your responses conversational and concise. Respond naturally to the user.",
         },
         callbacks: {
           onopen: () => {
-            clearTimeout(timeout);
-            sessionActive = true;
-            win?.webContents?.send("session-info", {
-              model: modelId,
-              transcription: geminiTranscriptionEnabled,
-            });
-            resolve({ connected: true });
+            console.log("[LIVE] onopen — WebSocket connected");
           },
 
           onmessage: (msg: LiveServerMessage) => {
@@ -286,6 +300,7 @@ ipcMain.handle("start-session", async (_event, config?: SessionConfig): Promise<
 
           onerror: (e: { error?: { message?: string } }) => {
             clearTimeout(timeout);
+            console.error("[LIVE] onerror:", JSON.stringify(e));
             if (!sessionActive) {
               reject(new Error(e?.error?.message || "Connection failed"));
             }
@@ -294,23 +309,85 @@ ipcMain.handle("start-session", async (_event, config?: SessionConfig): Promise<
             });
           },
 
-          onclose: () => {
+          onclose: (e: CloseEvent) => {
+            console.error(`[LIVE] onclose — code=${e.code} reason="${e.reason}"`);
             sessionActive = false;
+            sessionReady = false;
             liveSession = null;
             aiIsSpeaking = false;
+            clearInputSpeechEndTimer();
+            if (keepaliveInterval) {
+              clearInterval(keepaliveInterval);
+              keepaliveInterval = null;
+            }
             win?.webContents?.send("session-closed", {});
           },
         },
       })
       .then((session) => {
+        clearTimeout(timeout);
         liveSession = session as unknown as LiveSession;
+        sessionActive = true;
+        console.log("[LIVE] session object received — session active");
+        win?.webContents?.send("session-info", {
+          model: modelId,
+          transcription: geminiTranscriptionEnabled,
+        });
+        resolve({ connected: true });
       })
       .catch((err: Error) => {
         clearTimeout(timeout);
+        console.error("[LIVE] connect() rejected:", err.message);
         if (!sessionActive) reject(err);
       });
   });
 });
+
+// ─── Silent keepalive ───────────────────────────────────────────────
+// Gemini Live drops sessions that receive no audio shortly after setup.
+// We send ~100ms of silence (1600 samples @ 16kHz) to keep it alive
+// until real mic audio starts flowing.
+
+function sendSilentKeepalive(): void {
+  if (!liveSession || !sessionActive) return;
+  try {
+    // 1600 samples of silence as PCM16 = 3200 bytes → base64
+    const silence = Buffer.alloc(3200); // all zeros = silence
+    liveSession.sendRealtimeInput({
+      audio: {
+        data: silence.toString("base64"),
+        mimeType: "audio/pcm;rate=16000",
+      },
+    });
+  } catch {
+    /* session may be closing */
+  }
+}
+
+function clearInputSpeechEndTimer(): void {
+  if (inputSpeechEndTimer) {
+    clearTimeout(inputSpeechEndTimer);
+    inputSpeechEndTimer = null;
+  }
+}
+
+function finalizeInputSpeech(reason: string): void {
+  clearInputSpeechEndTimer();
+
+  if (gate && gate.getState() === "analyzing") {
+    console.log(`[GATE] speech end — ${reason}`);
+    gate.onSpeechEnd();
+  }
+
+  inputTranscriptBuffer = "";
+}
+
+function scheduleInputSpeechEnd(): void {
+  clearInputSpeechEndTimer();
+  inputSpeechEndTimer = setTimeout(() => {
+    finalizeInputSpeech("transcription debounce");
+  }, 600);
+}
 
 // ─── Gemini Live Message Handler ────────────────────────────────────
 // Handles all message types from the Gemini Live server:
@@ -327,13 +404,30 @@ function handleLiveMessage(msg: LiveServerMessage): void {
 
   // ── Setup acknowledgement ──
   if (msg.setupComplete) {
+    console.log("[LIVE] setupComplete — ready to send/receive audio");
+    sessionReady = true;
     win.webContents.send("session-info", { setup: true });
+
+    // Send an initial silent audio frame to prevent idle timeout.
+    // Gemini Live closes sessions that receive no audio after setup.
+    sendSilentKeepalive();
+
+    // Keep sending silence every 3s while mic isn't active yet
+    if (keepaliveInterval) clearInterval(keepaliveInterval);
+    keepaliveInterval = setInterval(() => {
+      if (!sessionActive || !liveSession) {
+        if (keepaliveInterval) { clearInterval(keepaliveInterval); keepaliveInterval = null; }
+        return;
+      }
+      sendSilentKeepalive();
+    }, 3000);
   }
 
   // ── Server-side Voice Activity Detection ──
   // Gemini tells us when the user starts/stops speaking, which is more
   // reliable than client-side VAD since it runs on the full audio stream
   if (msg.voiceActivity) {
+    console.log(`[LIVE] voiceActivity: ${msg.voiceActivity.voiceActivityType} | aiIsSpeaking=${aiIsSpeaking} | gateState=${gate?.getState() ?? "no-gate"}`);
     const type = msg.voiceActivity.voiceActivityType;
     if (type === "ACTIVITY_START") {
       // User started speaking — if AI is talking, trigger the gate
@@ -373,25 +467,37 @@ function handleLiveMessage(msg: LiveServerMessage): void {
     // ── Interruption: Gemini detected the user interrupted the model ──
     if (sc.interrupted) {
       aiIsSpeaking = false;
+      clearInputSpeechEndTimer();
       win.webContents.send("ai-control", { action: "interrupted" });
     }
 
     // ── Turn complete: model finished generating ──
     if (sc.turnComplete) {
-      aiIsSpeaking = false;
+      console.log("[LIVE] turnComplete — awaiting local playback drain");
       win.webContents.send("ai-control", { action: "turn-complete" });
     }
 
     // ── Built-in input transcription (user's speech → text by Gemini) ──
-    // This is often more accurate than Web Speech API, so we prefer it
-    // for driving the IntentGate classifier
+    // This drives the IntentGate classifier. When the user speaks while
+    // the AI is talking, we start analyzing; the gate decides if it's a
+    // backchannel or a real interrupt.
     if (sc.inputTranscription?.text) {
       const text = sc.inputTranscription.text;
       inputTranscriptBuffer += text;
 
-      // Feed to IntentGate if analyzing
+      console.log(`[LIVE] inputTranscription: "${text}" | aiIsSpeaking=${aiIsSpeaking} | gateState=${gate?.getState() ?? "no-gate"}`);
+
+      // Start gate analysis when user speaks while AI is talking
+      if (aiIsSpeaking && gate && gate.getState() === "idle") {
+        console.log("[GATE] starting analysis — user spoke while AI is speaking");
+        gate.onSpeechStart();
+        win.webContents.send("gate-event", { type: "analyzing" });
+      }
+
+      // Feed transcript to IntentGate if analyzing
       if (gate && gate.getState() === "analyzing") {
         gate.onPartialTranscript(inputTranscriptBuffer);
+        scheduleInputSpeechEnd();
       }
 
       // Send to renderer for display
@@ -401,9 +507,9 @@ function handleLiveMessage(msg: LiveServerMessage): void {
         finished: sc.inputTranscription.finished ?? false,
       });
 
-      // Reset buffer when transcription segment finishes
+      // When transcription segment finishes, signal speech end to gate
       if (sc.inputTranscription.finished) {
-        inputTranscriptBuffer = "";
+        finalizeInputSpeech("transcription finished");
       }
     }
 
@@ -419,8 +525,13 @@ function handleLiveMessage(msg: LiveServerMessage): void {
 
 ipcMain.handle("end-session", async (): Promise<{ disconnected: boolean }> => {
   sessionActive = false;
+  sessionReady = false;
   aiIsSpeaking = false;
-  geminiTranscriptionEnabled = false;
+  if (keepaliveInterval) {
+    clearInterval(keepaliveInterval);
+    keepaliveInterval = null;
+  }
+  clearInputSpeechEndTimer();
   inputTranscriptBuffer = "";
   if (liveSession) {
     try {
@@ -439,18 +550,33 @@ ipcMain.handle("end-session", async (): Promise<{ disconnected: boolean }> => {
 
 // ─── Mic audio from renderer (base64 PCM16 @ 16kHz) ────────────────
 ipcMain.on("mic-audio", (_event, data: MicAudioData) => {
-  if (!sessionActive || !liveSession) return;
+  if (!sessionActive || !liveSession) {
+    if (sessionActive && !liveSession) {
+      console.warn("[MIC-AUDIO] sessionActive but liveSession is null — dropped");
+    }
+    return;
+  }
+  if (!sessionReady) {
+    console.warn("[MIC-AUDIO] session not ready (no setupComplete yet) — dropped");
+    return;
+  }
+
+  // Real mic audio is flowing — stop the keepalive silence
+  if (keepaliveInterval) {
+    clearInterval(keepaliveInterval);
+    keepaliveInterval = null;
+  }
 
   // Send audio to Gemini — the Live API accepts base64 PCM
   try {
     liveSession.sendRealtimeInput({
-      media: {
+      audio: {
         data: data.audio,
         mimeType: "audio/pcm;rate=16000",
       },
     });
-  } catch {
-    /* session may have closed between check and send */
+  } catch (err) {
+    console.error("[MIC-AUDIO] sendRealtimeInput error:", err);
   }
 
   // Also feed energy classifier locally (runs even during backchannel analysis)
@@ -460,6 +586,14 @@ ipcMain.on("mic-audio", (_event, data: MicAudioData) => {
   }
 });
 
+ipcMain.on("ai-playback-state", (_event, data: { playing: boolean }) => {
+  aiIsSpeaking = data.playing;
+  console.log(`[AI] playback ${data.playing ? "started" : "stopped"}`);
+
+  if (!data.playing && gate?.getState() === "analyzing") {
+    finalizeInputSpeech("ai playback stopped");
+  }
+});
 // ─── Speech recognition events from renderer (Web Speech API fallback) ──
 // When Gemini transcription is enabled, the server-side inputTranscription
 // is preferred (it sees full audio context). Web Speech API events are still

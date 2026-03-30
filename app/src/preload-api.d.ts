@@ -46,6 +46,7 @@ export interface ElectronAPI {
 
   sendMicAudio(data: { audio: string; float32?: number[] }): void;
   sendSpeechEvent(data: { type: "start" | "transcript" | "end"; text?: string }): void;
+  sendAiPlaybackState(data: { playing: boolean }): void;
 
   onAiAudio(cb: (data: { data: string; mimeType: string }) => void): () => void;
   onAiText(cb: (data: { text: string }) => void): () => void;

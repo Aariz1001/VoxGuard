@@ -64,6 +64,7 @@ interface AppState {
   aiPlaying: boolean;
   sessionActive: boolean;
   micActive: boolean;
+  geminiTranscription: boolean;
 }
 
 // ─── DOM Elements ───────────────────────────────────────────────────
@@ -111,6 +112,7 @@ const state: AppState = {
   aiPlaying: false,
   sessionActive: false,
   micActive: false,
+  geminiTranscription: false,
 };
 
 const vis: VisualizerState = {
@@ -157,6 +159,7 @@ async function init(): Promise<void> {
   window.api.onSessionInfo((data) => {
     if (data.model) addSystemMessage(`Model: ${data.model}`);
     if (data.transcription !== undefined) {
+      state.geminiTranscription = data.transcription;
       addSystemMessage(`Gemini transcription: ${data.transcription ? "enabled" : "disabled"}`);
     }
   });
@@ -286,8 +289,10 @@ async function startMic(): Promise<void> {
       });
     };
 
-    // Start speech recognition
-    startSpeechRecognition();
+    // Start speech recognition (only as fallback when Gemini transcription is off)
+    if (!state.geminiTranscription) {
+      startSpeechRecognition();
+    }
 
     state.micActive = true;
     vis.mode = "mic";
@@ -404,6 +409,7 @@ function handleAiAudio(data: { data: string; mimeType: string }): void {
 
   if (!state.aiPlaying) {
     state.aiPlaying = true;
+    window.api.sendAiPlaybackState({ playing: true });
     playAiAudioQueue();
   }
 }
@@ -411,6 +417,7 @@ function handleAiAudio(data: { data: string; mimeType: string }): void {
 function playAiAudioQueue(): void {
   if (!state.aiAudioQueue.length) {
     state.aiPlaying = false;
+    window.api.sendAiPlaybackState({ playing: false });
     if (state.micActive) vis.mode = "mic";
     return;
   }
@@ -444,6 +451,7 @@ function playAiAudioQueue(): void {
 function stopAiPlayback(): void {
   state.aiAudioQueue.length = 0;
   state.aiPlaying = false;
+  window.api.sendAiPlaybackState({ playing: false });
   if (playbackCtx && playbackCtx.state !== "closed") {
     playbackCtx.close().catch(() => {});
     playbackCtx = null;
